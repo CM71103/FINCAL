@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useContext, useReducer, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useReducer, useCallback, useState, useEffect, type ReactNode } from 'react';
 
 export interface ScenarioInputs {
   presentCost:   number;
@@ -32,7 +32,8 @@ type Action =
   | { type: 'TOGGLE_COMPARE' }
   | { type: 'SET_MODE'; mode: 'learning' | 'planning' }
   | { type: 'PRESET'; inputs: Partial<ScenarioInputs> }
-  | { type: 'RESET' };
+  | { type: 'RESET' }
+  | { type: 'HYDRATE'; saved: Partial<ScenarioState> & { unlockedDepths?: DepthId[] } };
 
 const DEFAULT_INPUTS: ScenarioInputs = {
   presentCost: 2500000, yearsToGoal: 15, inflationRate: 6,
@@ -41,18 +42,7 @@ const DEFAULT_INPUTS: ScenarioInputs = {
   recoveryMonths: 14, salary: 50000,
 };
 
-function initState(): ScenarioState {
-  try {
-    const saved = localStorage.getItem('fincal-scenario');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      return {
-        ...parsed,
-        unlockedDepths: new Set(parsed.unlockedDepths ?? [1]),
-        compareMode: false,
-      };
-    }
-  } catch { /* */ }
+function defaultState(): ScenarioState {
   return {
     primary: { ...DEFAULT_INPUTS },
     compare: null,
@@ -81,6 +71,16 @@ function reducer(state: ScenarioState, action: Action): ScenarioState {
       return { ...state, primary: { ...state.primary, ...action.inputs } };
     case 'RESET':
       return { primary: { ...DEFAULT_INPUTS }, compare: null, unlockedDepths: new Set([1] as DepthId[]), compareMode: false, mode: state.mode };
+    case 'HYDRATE': {
+      const s = action.saved;
+      return {
+        primary: { ...DEFAULT_INPUTS, ...(s.primary ?? {}) },
+        compare: s.compare ? { ...DEFAULT_INPUTS, ...s.compare } : null,
+        unlockedDepths: new Set((Array.isArray(s.unlockedDepths) ? s.unlockedDepths : [1]) as DepthId[]),
+        compareMode: false,
+        mode: s.mode === 'planning' ? 'planning' : 'learning',
+      };
+    }
     default: return state;
   }
 }
@@ -95,12 +95,24 @@ interface ScenarioCtx {
   setPreset: (inputs: Partial<ScenarioInputs>) => void;
   reset: () => void;
   isUnlocked: (d: DepthId) => boolean;
+  hydrated: boolean;
 }
 
 const Ctx = createContext<ScenarioCtx | null>(null);
 
 export function ScenarioProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, undefined, initState);
+  const [state, dispatch] = useReducer(reducer, defaultState());
+  const [hydrated, setHydrated] = useState(false);
+
+  // Hydrate from localStorage only after mount — the first client render
+  // must match the server render (pure defaults) to avoid hydration mismatches.
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('fincal-scenario');
+      if (raw) dispatch({ type: 'HYDRATE', saved: JSON.parse(raw) });
+    } catch { /* ignore corrupt storage */ }
+    setHydrated(true);
+  }, []);
 
   const persist = useCallback((s: ScenarioState) => {
     try {
@@ -129,8 +141,8 @@ export function ScenarioProvider({ children }: { children: ReactNode }) {
   const isUnlocked = useCallback((d: DepthId) => state.unlockedDepths.has(d), [state.unlockedDepths]);
 
   return (
-    <Ctx.Provider value={{ state, update, updateCompare, unlockDepth, toggleCompare, setMode, setPreset, reset, isUnlocked }}>
-      {children}
+    <Ctx.Provider value={{ state, update, updateCompare, unlockDepth, toggleCompare, setMode, setPreset, reset, isUnlocked, hydrated }}>
+      {hydrated ? children : null}
     </Ctx.Provider>
   );
 }

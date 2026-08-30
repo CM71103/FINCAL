@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useContext, useState, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react';
 
 const LANGS = [
   { code: 'en', label: 'English' },
@@ -116,20 +116,34 @@ const LOCALES = {
 
 export type LocaleType = typeof LOCALES.en;
 
-interface LangCtx { lang: LangCode; t: LocaleType; setLang: (l: string) => void; langs: typeof LANGS; }
+interface LangCtx { lang: LangCode; t: LocaleType; setLang: (l: string) => void; langs: typeof LANGS; hydrated: boolean; }
 
 const LangContext = createContext<LangCtx | null>(null);
 
 export function LangProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<LangCode>(() => {
-    try { return (localStorage.getItem('fincal-lang') as LangCode) || 'en'; } catch { return 'en'; }
-  });
+  const [lang, setLangState] = useState<LangCode>('en');
+  const [hydrated, setHydrated] = useState(false);
+
+  // Hydrate language from localStorage only after mount — the first client
+  // render must match the server render (English) to avoid mismatches.
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('fincal-lang');
+      if (saved === 'en' || saved === 'hi' || saved === 'ta') setLangState(saved);
+    } catch { /* ignore corrupt storage */ }
+    setHydrated(true);
+  }, []);
+
   const setLang = useCallback((l: string) => {
     setLangState(l as LangCode);
     try { localStorage.setItem('fincal-lang', l); } catch { /* */ }
   }, []);
   const t = LOCALES[lang] as LocaleType;
-  return <LangContext.Provider value={{ lang, t, setLang, langs: LANGS }}>{children}</LangContext.Provider>;
+  return (
+    <LangContext.Provider value={{ lang, t, setLang, langs: LANGS, hydrated }}>
+      {hydrated ? children : null}
+    </LangContext.Provider>
+  );
 }
 
 export function useLang() {

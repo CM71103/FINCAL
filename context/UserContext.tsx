@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useContext, useReducer, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useReducer, useCallback, useState, useEffect, type ReactNode } from 'react';
 
 export type UserLevel = 'beginner' | 'intermediate' | 'advanced';
 
@@ -15,13 +15,11 @@ type Action =
   | { type: 'SKIP_ONBOARDING' }
   | { type: 'SET_PRESET'; preset: string }
   | { type: 'SET_SALARY'; salary: number }
-  | { type: 'RESET' };
+  | { type: 'RESET' }
+  | { type: 'HYDRATE'; state: Partial<UserState> };
 
-function load(): UserState {
-  try {
-    const s = localStorage.getItem('fincal-user');
-    return s ? JSON.parse(s) : { level: null, onboardingDone: false, goalPreset: null, salary: null };
-  } catch { return { level: null, onboardingDone: false, goalPreset: null, salary: null }; }
+function defaultUser(): UserState {
+  return { level: null, onboardingDone: false, goalPreset: null, salary: null };
 }
 
 function reducer(state: UserState, action: Action): UserState {
@@ -31,6 +29,7 @@ function reducer(state: UserState, action: Action): UserState {
     case 'SET_PRESET':  return { ...state, goalPreset: action.preset };
     case 'SET_SALARY':  return { ...state, salary: action.salary };
     case 'RESET':       return { level: null, onboardingDone: false, goalPreset: null, salary: null };
+    case 'HYDRATE':     return { ...defaultUser(), ...action.state };
     default:            return state;
   }
 }
@@ -42,12 +41,24 @@ interface UserCtx {
   setPreset: (preset: string) => void;
   setSalary: (salary: number) => void;
   reset: () => void;
+  hydrated: boolean;
 }
 
 const UserContext = createContext<UserCtx | null>(null);
 
 export function UserProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, undefined, load);
+  const [state, dispatch] = useReducer(reducer, defaultUser());
+  const [hydrated, setHydrated] = useState(false);
+
+  // Hydrate from localStorage only after mount — the first client render
+  // must match the server render (pure defaults) to avoid hydration mismatches.
+  useEffect(() => {
+    try {
+      const s = localStorage.getItem('fincal-user');
+      if (s) dispatch({ type: 'HYDRATE', state: JSON.parse(s) });
+    } catch { /* ignore corrupt storage */ }
+    setHydrated(true);
+  }, []);
   const save = useCallback((s: UserState) => {
     try { localStorage.setItem('fincal-user', JSON.stringify(s)); } catch { /* */ }
   }, []);
@@ -67,8 +78,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <UserContext.Provider value={{ state, setLevel, skipOnboarding, setPreset, setSalary, reset }}>
-      {children}
+    <UserContext.Provider value={{ state, setLevel, skipOnboarding, setPreset, setSalary, reset, hydrated }}>
+      {hydrated ? children : null}
     </UserContext.Provider>
   );
 }
